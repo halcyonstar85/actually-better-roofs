@@ -1,6 +1,8 @@
 import {ID,preset,span,surfacePlacement,detect} from "./presets.mjs";
 import {registerInteriorHooks,scheduleInterior,interiorStatus} from "./interior.mjs";
+import {registerFloorFilter,floorFilterEnabled,toggleFloorFilter} from "./floor-filter.mjs";
 registerInteriorHooks();
+registerFloorFilter();
 const title="Actually Better Roofs";
 const D=()=>foundry.applications.api.DialogV2;
 const els=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
@@ -141,5 +143,5 @@ async function configureInterior(){
   scheduleInterior();ui.notifications.info(title+": Interior Visibility configured.");
 }
 function run(fn){fn().catch(notify);}
-Hooks.on("getSceneControlButtons",controls=>{if(!game.user.isGM)return;const group=controls.regions??controls.tokens;if(!group?.tools)return;let order=Object.keys(group.tools).length+100;group.tools["abr-scan"]={name:"abr-scan",title:"Actually Better Roofs: Detect surfaces",icon:"fa-solid fa-house",button:true,order:order++,onChange:()=>run(scan)};group.tools["abr-selected"]={name:"abr-selected",title:"Actually Better Roofs: Configure selected regions",icon:"fa-solid fa-layer-group",button:true,order:order++,onChange:()=>run(manual)};group.tools["abr-repair-floors"]={name:"abr-repair-floors",title:"Actually Better Roofs: Repair upper floors",icon:"fa-solid fa-wrench",button:true,order:order++,onChange:()=>run(repairFloors)};group.tools["abr-interior"]={name:"abr-interior",title:"Actually Better Roofs: Interior Visibility",icon:"fa-solid fa-door-closed",button:true,order:order++,onChange:()=>run(configureInterior)};});
+Hooks.on("getSceneControlButtons",controls=>{if(!game.user.isGM)return;const group=controls.regions??controls.tokens;if(!group?.tools)return;let order=Object.keys(group.tools).length+100;group.tools["abr-scan"]={name:"abr-scan",title:"Actually Better Roofs: Detect surfaces",icon:"fa-solid fa-house",button:true,order:order++,onChange:()=>run(scan)};group.tools["abr-selected"]={name:"abr-selected",title:"Actually Better Roofs: Configure selected regions",icon:"fa-solid fa-layer-group",button:true,order:order++,onChange:()=>run(manual)};group.tools["abr-repair-floors"]={name:"abr-repair-floors",title:"Actually Better Roofs: Repair upper floors",icon:"fa-solid fa-wrench",button:true,order:order++,onChange:()=>run(repairFloors)};group.tools["abr-current-floor"]={name:"abr-current-floor",title:"Actually Better Roofs: Current Floor Only",icon:"fa-solid fa-filter",toggle:true,active:floorFilterEnabled(),order:order++,onChange:()=>toggleFloorFilter()};group.tools["abr-interior"]={name:"abr-interior",title:"Actually Better Roofs: Interior Visibility",icon:"fa-solid fa-door-closed",button:true,order:order++,onChange:()=>run(configureInterior)};});
 Hooks.once("ready",()=>{game.modules.get(ID).api={scan:()=>run(scan),configureSelected:()=>run(manual),repairFloors:()=>run(repairFloors),configureInterior:()=>run(configureInterior),interiorStatus};});
