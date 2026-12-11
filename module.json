@@ -1,0 +1,30 @@
+{
+  "id": "actually-better-roofs",
+  "title": "Actually Better Roofs",
+  "description": "GM tools for preparing roof and upper-floor surfaces in Foundry V14 multi-level scenes.",
+  "version": "0.1.0",
+  "compatibility": {
+    "minimum": "14.369",
+    "verified": "14",
+    "maximum": "14"
+  },
+  "esmodules": [
+    "scripts/main.mjs"
+  ],
+  "relationships": {
+    "requires": [
+      {
+        "id": "mini-region-tweaks",
+        "type": "module",
+        "manifest": "https://modules.wgtngm.net/mini-region-tweaks/module.json",
+        "compatibility": {
+          "minimum": "0.4.1"
+        }
+      }
+    ]
+  },
+  "url": "https://github.com/halcyonstar85/actually-better-roofs",
+  "manifest": "https://raw.githubusercontent.com/halcyonstar85/actually-better-roofs/main/module.json",
+  "download": "https://github.com/halcyonstar85/actually-better-roofs/archive/refs/heads/main.zip",
+  "readme": "https://github.com/halcyonstar85/actually-better-roofs/blob/main/README.md"
+}
