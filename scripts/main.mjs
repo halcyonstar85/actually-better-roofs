@@ -51,6 +51,20 @@ async function scan(){deps();const scene=canvas.scene,c=await choose(scene,false
   const confirmed=await D().confirm({window:{title},content:"<p>Create "+rows.length+" surface regions and expand lower-level visibility? Unclassified artwork on this level may also become visible. Export a scene backup first if needed.</p>",rejectClose:false});if(!confirmed)return;if(canvas.scene!==scene)throw new Error("Scene changed. Try again.");
   await scene.createEmbeddedDocuments("Region",rows);await visibility(scene,chain);ui.notifications.info(title+": Created "+rows.length+" surface(s).");
 }
+async function repairFloors(){
+  deps();const scene=canvas.scene;
+  const matches=[];
+  for(const r of scene.regions.values()){
+    for(const b of r.behaviors.values()){
+      if(b.type==="defineSurface" && b.name==="Upper floor surface" && !b.system.isRoof)matches.push(b);
+    }
+  }
+  if(!matches.length){ui.notifications.info(title+": No previously configured upper floors found. Use Configure Selected Regions for other floors.");return;}
+  const ok=await D().confirm({window:{title},content:"<p>Repair "+matches.length+" upper-floor surface(s) created using Actually Better Roofs? This changes only their occlusion preset, not roofs, artwork, walls, or stairs.</p>",rejectClose:false});
+  if(!ok)return;if(canvas.scene!==scene)throw new Error("Scene changed. Try again.");
+  for(const b of matches)await b.update({system:preset("floor")});
+  ui.notifications.info(title+": Repaired "+matches.length+" upper-floor surface(s).");
+}
 function run(fn){fn().catch(notify);}
-Hooks.on("getSceneControlButtons",controls=>{if(!game.user.isGM)return;const group=controls.regions??controls.tokens;if(!group?.tools)return;let order=Object.keys(group.tools).length+100;group.tools["abr-scan"]={name:"abr-scan",title:"Actually Better Roofs: Detect surfaces",icon:"fa-solid fa-house",button:true,order:order++,onChange:()=>run(scan)};group.tools["abr-selected"]={name:"abr-selected",title:"Actually Better Roofs: Configure selected regions",icon:"fa-solid fa-layer-group",button:true,order:order++,onChange:()=>run(manual)};});
-Hooks.once("ready",()=>{game.modules.get(ID).api={scan:()=>run(scan),configureSelected:()=>run(manual)};});
+Hooks.on("getSceneControlButtons",controls=>{if(!game.user.isGM)return;const group=controls.regions??controls.tokens;if(!group?.tools)return;let order=Object.keys(group.tools).length+100;group.tools["abr-scan"]={name:"abr-scan",title:"Actually Better Roofs: Detect surfaces",icon:"fa-solid fa-house",button:true,order:order++,onChange:()=>run(scan)};group.tools["abr-selected"]={name:"abr-selected",title:"Actually Better Roofs: Configure selected regions",icon:"fa-solid fa-layer-group",button:true,order:order++,onChange:()=>run(manual)};group.tools["abr-repair-floors"]={name:"abr-repair-floors",title:"Actually Better Roofs: Repair upper floors",icon:"fa-solid fa-wrench",button:true,order:order++,onChange:()=>run(repairFloors)};});
+Hooks.once("ready",()=>{game.modules.get(ID).api={scan:()=>run(scan),configureSelected:()=>run(manual),repairFloors:()=>run(repairFloors)};});
