@@ -1,0 +1,56 @@
+import {ID,preset,span,surfacePlacement,detect} from "./presets.mjs";
+const title="Actually Better Roofs";
+const D=()=>foundry.applications.api.DialogV2;
+const els=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
+function select(name, entries, selected) {const n=els("select");n.name=name;for(const [v,t] of entries){const o=els("option",t);o.value=v;o.selected=v===selected;n.append(o);}return n;}
+function field(parent,label,input){const row=els("div");row.className="form-group";row.append(els("label",label),input);parent.append(row);}
+function levels(scene){return Array.from(scene.levels.values()).sort((a,b)=>a.elevation.bottom-b.elevation.bottom);}
+function notify(e){console.error(title+":",e);ui.notifications.error(title+": "+(e.message??e));}
+async function choose(scene,manual) {
+  const ls=levels(scene);if(ls.length<2)throw new Error("This scene needs at least two levels.");
+  const content=els("div");const options=ls.map(l=>[l.id,l.name+" ("+l.elevation.bottom+"–"+l.elevation.top+")"]);
+  const base=select("base",options,scene.initialLevel?.id??ls[0].id), target=select("target",options,canvas.level?.id??ls.at(-1).id);
+  field(content,"Ground / lowest viewing level",base);field(content,"Level containing artwork",target);
+  let kind;if(manual){kind=select("kind",[["roof","Roof"],["floor","Upper floor"]],"roof");field(content,"Surface type",kind);}
+  content.append(els("p","Visibility is added to lower levels. Classify all overlapping upper-floor artwork before player testing."));
+  return D().wait({window:{title},content,rejectClose:false,buttons:[{action:"continue",label:"Continue",default:true,callback:()=>({base:base.value,target:target.value,kind:kind?.value})},{action:"cancel",label:"Cancel",callback:()=>null}]});
+}
+function makeBehavior(kind){return {name:kind==="roof"?"Roof surface":"Upper floor surface",type:"defineSurface",disabled:false,system:preset(kind)};}
+async function visibility(scene,chain){const target=chain[0];for(const l of chain.slice(1)){const old=Array.from(l.visibility.levels??[]);if(!old.includes(target.id))await l.update({"visibility.levels":[...old,target.id]});}}
+function deps(){if(!game.modules.get("mini-region-tweaks")?.active)throw new Error("Enable Mini Region Tweaks 0.4.1 or newer in this world first.");if(!game.user.isGM||!canvas.ready)throw new Error("Open a scene as GM first.");}
+async function manual(){deps();const scene=canvas.scene,regions=Array.from(canvas.regions.controlled??[]).map(r=>r.document);
+  if(!regions.length)throw new Error("Draw or select one or more regions in Region Controls, then click this tool.");
+  if(regions.some(r=>Array.from(r.behaviors.values()).some(b=>b.type!=="defineSurface")))throw new Error("Selected region contains other behaviors. Select a dedicated surface region instead.");
+  const c=await choose(scene,true);if(!c)return;const ls=levels(scene),chain=span(ls,c.base,c.target),placement=surfacePlacement(ls,c.base,c.target);
+  const ok=await D().confirm({window:{title},content:"<p>Configure "+regions.length+" selected region(s) as "+(c.kind==="roof"?"roofs":"upper floors")+"? Existing Define Surface settings will be replaced. Lower level visibility will be expanded.</p>",rejectClose:false});if(!ok)return;
+  if(canvas.scene!==scene)throw new Error("Scene changed. Try again.");
+  for(const r of regions){await r.update(placement);const old=Array.from(r.behaviors.values()).filter(b=>b.type==="defineSurface");if(old.length){await old[0].update({name:makeBehavior(c.kind).name,disabled:false,system:preset(c.kind)});if(old.length>1)await r.deleteEmbeddedDocuments("RegionBehavior",old.slice(1).map(b=>b.id));}else await r.createEmbeddedDocuments("RegionBehavior",[makeBehavior(c.kind)]);}
+  await visibility(scene,chain);ui.notifications.info(title+": "+regions.length+" surface(s) configured.");
+}
+async function imageCanvas(level){const src=level.background?.src;if(!src)throw new Error("This level has no background artwork. Use selected regions for tiles or other artwork.");
+  const t=level.textures;if(t&&(t.rotation!==0||t.scaleX!==1||t.scaleY!==1||t.offsetX!==0||t.offsetY!==0||t.fit!=="fill"||t.anchorX!==.5||t.anchorY!==.5))throw new Error("Transformed level artwork is not supported by detection. Use selected regions.");
+  const img=new Image();img.crossOrigin="anonymous";img.src=src;await img.decode();const s=Math.min(1,1400/Math.max(img.naturalWidth,img.naturalHeight));const cv=els("canvas");cv.width=Math.max(1,Math.round(img.naturalWidth*s));cv.height=Math.max(1,Math.round(img.naturalHeight*s));const ctx=cv.getContext("2d",{willReadFrequently:true});ctx.drawImage(img,0,0,cv.width,cv.height);return cv;
+}
+async function scan(){deps();const scene=canvas.scene,c=await choose(scene,false);if(!c)return;const ls=levels(scene),chain=span(ls,c.base,c.target),target=chain[0],placement=surfacePlacement(ls,c.base,c.target);
+  const src=await imageCanvas(target),ctx=src.getContext("2d"),w=src.width,h=src.height,found=detect(ctx.getImageData(0,0,w,h).data,w,h);
+  if(!found.length)throw new Error("No isolated transparent components detected. Use selected regions for opaque or connected artwork.");
+  const candidates=found.slice(0,80),content=els("div");content.append(els("p","Found "+found.length+" isolated image components. Review the numbered bounding boxes; choose roof, floor, or skip. Boxes are approximations, not exact outlines. Nothing is applied until you confirm."));
+  if(found.length>80)content.append(els("p","Showing the 80 largest components; use selected regions for the rest."));
+  const preview=els("canvas");preview.width=w;preview.height=h;Object.assign(preview.style,{width:"100%",height:"auto",maxHeight:"460px",objectFit:"contain",background:"#333"});content.append(preview);
+  const list=els("div");Object.assign(list.style,{maxHeight:"240px",overflowY:"auto"});content.append(list);const values=[];
+  const draw=()=>{const p=preview.getContext("2d");p.clearRect(0,0,w,h);p.drawImage(src,0,0);p.lineWidth=3;p.font="bold 18px sans-serif";candidates.forEach((r,i)=>{p.strokeStyle=values[i]?.value==="roof"?"#5cda8e":values[i]?.value==="floor"?"#65b7ff":"#efc75e";p.strokeRect(r.x,r.y,r.width,r.height);p.fillStyle="#111";p.fillRect(r.x,r.y,30,22);p.fillStyle="#fff";p.fillText(String(i+1),r.x+3,r.y+17);});};
+  candidates.forEach((r,i)=>{const s=select("part"+i,[["skip","Skip"],["roof","Roof"],["floor","Upper floor"]],"skip");values.push(s);s.addEventListener("change",draw);field(list,"#"+(i+1)+" · "+r.width+" × "+r.height,s);});draw();
+  const accepted=await D().wait({window:{title:title+" — "+target.name},position:{width:750},content,rejectClose:false,buttons:[{action:"apply",label:"Create selected surfaces",default:true,callback:()=>values.map(v=>v.value)},{action:"cancel",label:"Cancel",callback:()=>null}]});if(!accepted)return;
+  const chosen=candidates.map((r,i)=>({...r,kind:accepted[i]})).filter(r=>r.kind!=="skip");if(!chosen.length)return;
+  if(canvas.scene!==scene)throw new Error("Scene changed. Try again.");
+  const dims=scene.dimensions??canvas.dimensions,sx=dims.sceneWidth/w,sy=dims.sceneHeight/h;
+  if(![dims.sceneX,dims.sceneY,sx,sy].every(Number.isFinite))throw new Error("Could not determine scene artwork coordinates.");
+  const overlap=(a,b)=>a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y;
+  const existing=Array.from(scene.regions.values()).filter(r=>r.elevation.bottom===target.elevation.bottom&&Array.from(r.behaviors.values()).some(b=>b.type==="defineSurface"));
+  const rows=[];for(const r of chosen){const shape={type:"rectangle",x:dims.sceneX+r.x*sx,y:dims.sceneY+r.y*sy,width:r.width*sx,height:r.height*sy,rotation:0,anchorX:0,anchorY:0,gridBased:false,hole:false};if(existing.some(e=>e.bounds&&overlap(shape,e.bounds)))throw new Error("A candidate overlaps an existing surface. Use the selected-region tool to update it instead.");if(rows.some(e=>overlap(shape,e.shapes[0])))throw new Error("Selected candidate rectangles overlap. Use exact hand-drawn regions instead.");rows.push({name:"ABR — "+target.name+" — "+r.kind+" "+(rows.length+1),color:r.kind==="roof"?"#55ba76":"#4b9cea",...placement,shapes:[shape],behaviors:[makeBehavior(r.kind)],flags:{[ID]:{generated:true,kind:r.kind}}});}
+  const confirmed=await D().confirm({window:{title},content:"<p>Create "+rows.length+" surface regions and expand lower-level visibility? Unclassified artwork on this level may also become visible. Export a scene backup first if needed.</p>",rejectClose:false});if(!confirmed)return;if(canvas.scene!==scene)throw new Error("Scene changed. Try again.");
+  await scene.createEmbeddedDocuments("Region",rows);await visibility(scene,chain);ui.notifications.info(title+": Created "+rows.length+" surface(s).");
+}
+function run(fn){fn().catch(notify);}
+Hooks.on("getSceneControlButtons",controls=>{if(!game.user.isGM)return;const group=controls.regions??controls.tokens;if(!group?.tools)return;let order=Object.keys(group.tools).length+100;group.tools["abr-scan"]={name:"abr-scan",title:"Actually Better Roofs: Detect surfaces",icon:"fa-solid fa-house",button:true,order:order++,onChange:()=>run(scan)};group.tools["abr-selected"]={name:"abr-selected",title:"Actually Better Roofs: Configure selected regions",icon:"fa-solid fa-layer-group",button:true,order:order++,onChange:()=>run(manual)};});
+Hooks.once("ready",()=>{game.modules.get(ID).api={scan:()=>run(scan),configureSelected:()=>run(manual)};});
