@@ -9,23 +9,58 @@ function notify(e){console.error(title+":",e);ui.notifications.error(title+": "+
 async function choose(scene,manual) {
   const ls=levels(scene);if(ls.length<2)throw new Error("This scene needs at least two levels.");
   const content=els("div");const options=ls.map(l=>[l.id,l.name+" ("+l.elevation.bottom+"–"+l.elevation.top+")"]);
-  const base=select("base",options,scene.initialLevel?.id??ls[0].id), target=select("target",options,canvas.level?.id??ls.at(-1).id);
+  const base=select("base",options,(scene.initialLevel?.id??(typeof scene.initialLevel==="string"?scene.initialLevel:null)??ls[0].id)), target=select("target",options,canvas.level?.id??ls.at(-1).id);
   field(content,"Ground / lowest viewing level",base);field(content,"Level containing artwork",target);
-  let kind;if(manual){kind=select("kind",[["roof","Roof"],["floor","Upper floor"]],"roof");field(content,"Surface type",kind);}
+  let kind;if(manual){kind=select("kind",[["roof","Roof"],["floor","Upper floor"],["stack","Building stack (roof + intermediate floors)"]],"roof");field(content,"Surface type",kind);content.append(els("p","For a building with matching footprints, select Building stack and choose the roof as the artwork level. Separate regions will be created for each intermediate floor. Use individual surfaces when the footprints differ."));}
   content.append(els("p","Visibility is added to lower levels. Classify all overlapping upper-floor artwork before player testing."));
   return D().wait({window:{title},content,rejectClose:false,buttons:[{action:"continue",label:"Continue",default:true,callback:()=>({base:base.value,target:target.value,kind:kind?.value})},{action:"cancel",label:"Cancel",callback:()=>null}]});
 }
 function makeBehavior(kind){return {name:kind==="roof"?"Roof surface":"Upper floor surface",type:"defineSurface",disabled:false,system:preset(kind)};}
 async function visibility(scene,chain){const target=chain[0];for(const l of chain.slice(1)){const old=Array.from(l.visibility.levels??[]);if(!old.includes(target.id))await l.update({"visibility.levels":[...old,target.id]});}}
 function deps(){if(!game.modules.get("mini-region-tweaks")?.active)throw new Error("Enable Mini Region Tweaks 0.4.1 or newer in this world first.");if(!game.user.isGM||!canvas.ready)throw new Error("Open a scene as GM first.");}
-async function manual(){deps();const scene=canvas.scene,regions=Array.from(canvas.regions.controlled??[]).map(r=>r.document);
+async function manual(){
+  deps();const scene=canvas.scene,regions=Array.from(canvas.regions.controlled??[]).map(r=>r.document);
   if(!regions.length)throw new Error("Draw or select one or more regions in Region Controls, then click this tool.");
-  if(regions.some(r=>Array.from(r.behaviors.values()).some(b=>b.type!=="defineSurface")))throw new Error("Selected region contains other behaviors. Select a dedicated surface region instead.");
-  const c=await choose(scene,true);if(!c)return;const ls=levels(scene),chain=span(ls,c.base,c.target),placement=surfacePlacement(ls,c.base,c.target);
-  const ok=await D().confirm({window:{title},content:"<p>Configure "+regions.length+" selected region(s) as "+(c.kind==="roof"?"roofs":"upper floors")+"? Existing Define Surface settings will be replaced. Lower level visibility will be expanded.</p>",rejectClose:false});if(!ok)return;
-  if(canvas.scene!==scene)throw new Error("Scene changed. Try again.");
-  for(const r of regions){await r.update(placement);const old=Array.from(r.behaviors.values()).filter(b=>b.type==="defineSurface");if(old.length){await old[0].update({name:makeBehavior(c.kind).name,disabled:false,system:preset(c.kind)});if(old.length>1)await r.deleteEmbeddedDocuments("RegionBehavior",old.slice(1).map(b=>b.id));}else await r.createEmbeddedDocuments("RegionBehavior",[makeBehavior(c.kind)]);}
-  await visibility(scene,chain);ui.notifications.info(title+": "+regions.length+" surface(s) configured.");
+  const behaviors=r=>Array.from(r.behaviors.values());
+  const surfaceOnly=r=>behaviors(r).every(b=>b.type==="defineSurface");
+  if(regions.some(r=>!surfaceOnly(r)))throw new Error("Selected region contains other behaviors. Select a dedicated surface region instead.");
+  const c=await choose(scene,true);if(!c)return;
+  const ls=levels(scene),chain=span(ls,c.base,c.target);
+  if(c.kind==="stack"&&regions.length!==1)throw new Error("Select exactly one building footprint for Building stack.");
+  const targets=c.kind==="stack"?chain.slice(0,-1).map((l,i)=>({id:l.id,kind:i===0?"roof":"floor"})):[{id:c.target,kind:c.kind}];
+  const shapeKey=r=>JSON.stringify(r.toObject().shapes);
+  const plan=[],claimed=new Set();
+  for(const r of regions){
+    const shapes=r.toObject().shapes,key=shapeKey(r);
+    if(!shapes.length)throw new Error("Selected region has no shapes.");
+    let rawAvailable=behaviors(r).length===0;
+    for(const target of targets){
+      const placement=surfacePlacement(ls,c.base,target.id);
+      const matches=Array.from(scene.regions.values()).filter(other=>surfaceOnly(other)&&behaviors(other).length>0&&other.elevation.bottom===placement.elevation.bottom&&shapeKey(other)===key);
+      if(matches.length>1)throw new Error("Multiple surface regions already have this exact footprint and elevation. Remove the duplicate before continuing.");
+      let dest=matches[0]??null;
+      if(!dest&&rawAvailable){dest=r;rawAvailable=false;}
+      if(dest&&claimed.has(dest.id))throw new Error("Selected regions overlap the same existing surface configuration. Select one footprint at a time.");
+      if(dest)claimed.add(dest.id);
+      plan.push({dest,shapes,placement,target});
+    }
+  }
+  const creates=plan.filter(p=>!p.dest).length;
+  const ok=await D().confirm({window:{title},content:"<p>Configure "+plan.length+" surface(s): "+creates+" new, "+(plan.length-creates)+" updated. Existing surfaces at other elevations will be preserved. Lower-level visibility will be expanded.</p>",rejectClose:false});
+  if(!ok)return;if(canvas.scene!==scene)throw new Error("Scene changed. Try again.");
+  for(const p of plan){
+    const kind=p.target.kind,behavior=makeBehavior(kind);
+    if(p.dest){
+      await p.dest.update(p.placement);
+      const old=behaviors(p.dest);
+      if(old.length){await old[0].update({name:behavior.name,disabled:false,system:preset(kind)});if(old.length>1)await p.dest.deleteEmbeddedDocuments("RegionBehavior",old.slice(1).map(b=>b.id));}
+      else await p.dest.createEmbeddedDocuments("RegionBehavior",[behavior]);
+    }else{
+      await scene.createEmbeddedDocuments("Region",[{name:"ABR — "+scene.levels.get(p.target.id).name+" — "+kind,color:kind==="roof"?"#55ba76":"#4b9cea",...p.placement,shapes:p.shapes,behaviors:[behavior],flags:{[ID]:{generated:true,kind}}}]);
+    }
+    await visibility(scene,span(ls,c.base,p.target.id));
+  }
+  ui.notifications.info(title+": "+plan.length+" independent surface(s) configured.");
 }
 async function imageCanvas(level){const src=level.background?.src;if(!src)throw new Error("This level has no background artwork. Use selected regions for tiles or other artwork.");
   const t=level.textures;if(t&&(t.rotation!==0||t.scaleX!==1||t.scaleY!==1||t.offsetX!==0||t.offsetY!==0||t.fit!=="fill"||t.anchorX!==.5||t.anchorY!==.5))throw new Error("Transformed level artwork is not supported by detection. Use selected regions.");
