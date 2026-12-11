@@ -3,8 +3,8 @@ export function preset(kind) {
   if (!["roof", "floor"].includes(kind)) throw new Error("Choose roof or floor.");
   const floor = kind === "floor";
   return {placement:"bottom", light:true, move:true, sight:true, sound:true, occlusion:true,
-    respectVisibleLevelWalls:floor, lineOfSightOcclusion:floor, lookDownOcclusion:floor,
-    hoverOnlyOcclusion:floor, exposure:floor, culling:floor, isRoof:!floor};
+    respectVisibleLevelWalls:false, lineOfSightOcclusion:false, lookDownOcclusion:false,
+    hoverOnlyOcclusion:false, exposure:false, culling:floor, isRoof:!floor};
 }
 export function span(levels, baseId, roofId) {
   const base = levels.find(l=>l.id===baseId), target = levels.find(l=>l.id===roofId);
