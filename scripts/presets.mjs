@@ -8,7 +8,8 @@ export function preset(kind) {
 }
 export function span(levels, baseId, roofId) {
   const base = levels.find(l=>l.id===baseId), target = levels.find(l=>l.id===roofId);
-  if (!base || !target || base.elevation.bottom>=target.elevation.bottom) throw new Error("Select a lower ground level and an upper artwork level.");
+  if (!base || !target) throw new Error("Could not find the selected ground or target level in this scene.");
+  if (!(Number(base.elevation.bottom)<Number(target.elevation.bottom))) throw new Error("Ground floor "+base.name+" ("+base.elevation.bottom+" ft) must be below "+target.name+" ("+target.elevation.bottom+" ft).");
   return levels.filter(l=>l.elevation.bottom>=base.elevation.bottom && l.elevation.bottom<=target.elevation.bottom).sort((a,b)=>b.elevation.bottom-a.elevation.bottom);
 }
 export function surfacePlacement(levels, baseId, roofId) {
