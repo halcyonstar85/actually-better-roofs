@@ -1,4 +1,6 @@
 import {ID,preset,span,surfacePlacement,detect} from "./presets.mjs";
+import {registerInteriorHooks,scheduleInterior,interiorStatus} from "./interior.mjs";
+registerInteriorHooks();
 const title="Actually Better Roofs";
 const D=()=>foundry.applications.api.DialogV2;
 const els=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
@@ -117,6 +119,27 @@ async function repairFloors(){
   for(const b of matches)await b.update({system:preset("floor")});
   ui.notifications.info(title+": Repaired "+matches.length+" upper-floor surface(s).");
 }
+async function configureInterior(){
+  deps();const scene=canvas.scene,regions=Array.from(canvas.regions.controlled??[]).map(r=>r.document);
+  if(regions.length!==1)throw new Error("Draw and select exactly one interior polygon.");
+  const r=regions[0];
+  if(r.behaviors.size)throw new Error("Use a dedicated empty interior region; roof, floor and staircase regions are not changed.");
+  if(r.getFlag(ID,"interiorVisibility")){
+    const ok=await D().confirm({window:{title},content:"<p>Remove Interior Visibility from this region? The polygon will be kept.</p>",rejectClose:false});
+    if(ok&&canvas.scene===scene){await r.unsetFlag(ID,"interiorVisibility");scheduleInterior();}
+    return;
+  }
+  const ls=levels(scene),content=els("div");
+  const level=select("interiorLevel",ls.map(l=>[l.id,l.name+" ("+l.elevation.bottom+"–"+l.elevation.top+" ft)"]),canvas.level?.id??ls[0].id);
+  field(content,"Interior floor",level);
+  content.append(els("p","Suppress roof reveal through fog while viewing tokens are inside this enclosed interior. Existing roofs, floor surfaces, normal vision and staircase regions are not changed. Experimental."));
+  const id=await D().wait({window:{title:title+" — Interior Visibility"},content,rejectClose:false,buttons:[{action:"apply",label:"Mark interior",default:true,callback:(_event,b)=>b.form?.elements.namedItem("interiorLevel")?.value},{action:"cancel",label:"Cancel",callback:()=>null}]});
+  if(!id)return;if(canvas.scene!==scene)throw new Error("Scene changed. Try again.");
+  const l=ls.find(x=>x.id===id);if(!l)throw new Error("Interior level was not found.");
+  if(r.behaviors.size)throw new Error("This region now has behaviors; use a dedicated empty region.");
+  await r.update({name:"ABR — Interior — "+l.name,levels:[l.id],elevation:{bottom:l.elevation.bottom,top:l.elevation.top,topInclusive:false},["flags."+ID+".interiorVisibility"]:true});
+  scheduleInterior();ui.notifications.info(title+": Interior Visibility configured.");
+}
 function run(fn){fn().catch(notify);}
-Hooks.on("getSceneControlButtons",controls=>{if(!game.user.isGM)return;const group=controls.regions??controls.tokens;if(!group?.tools)return;let order=Object.keys(group.tools).length+100;group.tools["abr-scan"]={name:"abr-scan",title:"Actually Better Roofs: Detect surfaces",icon:"fa-solid fa-house",button:true,order:order++,onChange:()=>run(scan)};group.tools["abr-selected"]={name:"abr-selected",title:"Actually Better Roofs: Configure selected regions",icon:"fa-solid fa-layer-group",button:true,order:order++,onChange:()=>run(manual)};group.tools["abr-repair-floors"]={name:"abr-repair-floors",title:"Actually Better Roofs: Repair upper floors",icon:"fa-solid fa-wrench",button:true,order:order++,onChange:()=>run(repairFloors)};});
-Hooks.once("ready",()=>{game.modules.get(ID).api={scan:()=>run(scan),configureSelected:()=>run(manual),repairFloors:()=>run(repairFloors)};});
+Hooks.on("getSceneControlButtons",controls=>{if(!game.user.isGM)return;const group=controls.regions??controls.tokens;if(!group?.tools)return;let order=Object.keys(group.tools).length+100;group.tools["abr-scan"]={name:"abr-scan",title:"Actually Better Roofs: Detect surfaces",icon:"fa-solid fa-house",button:true,order:order++,onChange:()=>run(scan)};group.tools["abr-selected"]={name:"abr-selected",title:"Actually Better Roofs: Configure selected regions",icon:"fa-solid fa-layer-group",button:true,order:order++,onChange:()=>run(manual)};group.tools["abr-repair-floors"]={name:"abr-repair-floors",title:"Actually Better Roofs: Repair upper floors",icon:"fa-solid fa-wrench",button:true,order:order++,onChange:()=>run(repairFloors)};group.tools["abr-interior"]={name:"abr-interior",title:"Actually Better Roofs: Interior Visibility",icon:"fa-solid fa-door-closed",button:true,order:order++,onChange:()=>run(configureInterior)};});
+Hooks.once("ready",()=>{game.modules.get(ID).api={scan:()=>run(scan),configureSelected:()=>run(manual),repairFloors:()=>run(repairFloors),configureInterior:()=>run(configureInterior),interiorStatus};});
