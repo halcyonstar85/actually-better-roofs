@@ -2,7 +2,7 @@
   "id": "actually-better-roofs",
   "title": "Actually Better Roofs",
   "description": "GM tools for preparing roof and upper-floor surfaces in Foundry V14 multi-level scenes.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "compatibility": {
     "minimum": "14.369",
     "verified": "14",
