@@ -3,7 +3,7 @@ import {ID} from "./presets.mjs";
 // Experimental, local-only suppression of Mini Region Tweaks' roof fog reveal.
 // Never change shared behavior documents or fog exploration at runtime.
 const patches=new Map();
-let frame=0, lastScene=null, suppressing=false, warning=false;
+let frame=0, lastScene=null, suppressing=false, warning=false, lastError=null;
 function restore(model,patch){
   const current=Object.getOwnPropertyDescriptor(model,"isRoof");
   if(current?.get!==patch.get)return;
@@ -47,11 +47,10 @@ function viewingTokens(){
   return (canvas.tokens?.placeables??[]).filter(t=>t.isOwner&&suitable(t));
 }
 function inside(token,regions){
-  const p={x:token.center.x,y:token.center.y,elevation:token.document.elevation};
-  return regions.some(r=>Array.from(r.levels??[]).includes(token.document.level)&&r.testPoint(p));
+  return regions.some(r=>Array.from(r.levels??[]).includes(token.document.level)&&token.document.testInsideRegion(r));
 }
 function refresh(){
-  frame=0;
+  frame=0;lastError=null;
   const scene=canvas.ready?canvas.scene:null;
   if(lastScene!==scene){release();lastScene=scene;suppressing=false;warning=false;}
   if(!scene)return;
@@ -76,9 +75,13 @@ function refresh(){
 }
 export function scheduleInterior(){
   if(frame)return;
-  frame=requestAnimationFrame(()=>{try{refresh();}catch(e){release();suppressing=false;console.error(ID,"Interior Visibility",e);}});
+  frame=requestAnimationFrame(()=>{try{refresh();}catch(e){release();suppressing=false;lastError=String(e);console.error(ID,"Interior Visibility",e);}});
 }
-export function interiorStatus(){return {active:suppressing,overriddenRoofFields:patches.size,viewingTokens:canvas.ready?viewingTokens().map(t=>t.document.name):[]};}
+export function interiorStatus(){
+  const scene=canvas.ready?canvas.scene:null,tokens=scene?viewingTokens():[];
+  const marked=scene?Array.from(scene.regions.values()).filter(r=>r.getFlag(ID,"interiorVisibility")===true):[];
+  return {active:suppressing,overriddenRoofFields:patches.size,dependencyActive:!!game.modules.get("mini-region-tweaks")?.active,lastError,viewedLevel:canvas.level?.id,viewingTokens:tokens.map(t=>({name:t.document.name,level:t.document.level,elevation:t.document.elevation})),interiors:marked.map(r=>({name:r.name,id:r.id,active:r.active,hidden:r.hidden,levels:Array.from(r.levels??[]),elevation:r.elevation.toObject?.()??r.elevation,tokenChecks:tokens.map(t=>{try{return {token:t.document.name,levelMatches:Array.from(r.levels??[]).includes(t.document.level),inside:t.document.testInsideRegion(r)};}catch(e){return {token:t.document.name,error:String(e)};}})}))};
+}
 export function registerInteriorHooks(){
   for(const hook of ["canvasReady","controlToken","refreshToken","updateToken","createToken","deleteToken","createRegion","updateRegion","deleteRegion","createRegionBehavior","updateRegionBehavior","deleteRegionBehavior","updateLevel"])Hooks.on(hook,scheduleInterior);
   Hooks.on("canvasTearDown",()=>{if(frame)cancelAnimationFrame(frame);frame=0;release();lastScene=null;suppressing=false;});
