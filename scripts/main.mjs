@@ -2,18 +2,30 @@ import {ID,preset,span,surfacePlacement,detect} from "./presets.mjs";
 const title="Actually Better Roofs";
 const D=()=>foundry.applications.api.DialogV2;
 const els=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
-function select(name, entries, selected) {const n=els("select");n.name=name;for(const [v,t] of entries){const o=els("option",t);o.value=v;o.selected=v===selected;n.append(o);}return n;}
+function select(name, entries, selected) {const n=els("select");n.name=name;for(const [v,t] of entries){const o=els("option",t);o.value=v;o.defaultSelected=v===selected;o.selected=v===selected;n.append(o);}return n;}
 function field(parent,label,input){const row=els("div");row.className="form-group";row.append(els("label",label),input);parent.append(row);}
 function levels(scene){return Array.from(scene.levels.values()).sort((a,b)=>a.elevation.bottom-b.elevation.bottom);}
 function notify(e){console.error(title+":",e);ui.notifications.error(title+": "+(e.message??e));}
 async function choose(scene,manual) {
   const ls=levels(scene);if(ls.length<2)throw new Error("This scene needs at least two levels.");
-  const content=els("div");const options=ls.map(l=>[l.id,l.name+" ("+l.elevation.bottom+"–"+l.elevation.top+")"]);
-  const base=select("base",options,(scene.initialLevel?.id??(typeof scene.initialLevel==="string"?scene.initialLevel:null)??ls[0].id)), target=select("target",options,canvas.level?.id??ls.at(-1).id);
-  field(content,"Ground / lowest viewing level",base);field(content,"Level containing artwork",target);
-  let kind;if(manual){kind=select("kind",[["roof","Roof"],["floor","Upper floor"],["stack","Building stack (roof + intermediate floors)"]],"roof");field(content,"Surface type",kind);content.append(els("p","For a building with matching footprints, select Building stack and choose the roof as the artwork level. Separate regions will be created for each intermediate floor. Use individual surfaces when the footprints differ."));}
-  content.append(els("p","Visibility is added to lower levels. Classify all overlapping upper-floor artwork before player testing."));
-  return D().wait({window:{title},content,rejectClose:false,buttons:[{action:"continue",label:"Continue",default:true,callback:()=>({base:base.value,target:target.value,kind:kind?.value})},{action:"cancel",label:"Cancel",callback:()=>null}]});
+  const content=els("div");const options=ls.map(l=>[l.id,l.name+" ("+l.elevation.bottom+"–"+l.elevation.top+" ft)"]);
+  const initial=scene.initialLevel?.id??(typeof scene.initialLevel==="string"?scene.initialLevel:null);
+  const baseLevel=ls.find(l=>l.id===initial&&l.id!==ls.at(-1).id)??ls[0];
+  const current=ls.find(l=>l.id===canvas.level?.id&&l.elevation.bottom>baseLevel.elevation.bottom)??ls.at(-1);
+  const base=select("base",options.slice(0,-1),baseLevel.id), target=select("target",options.slice(1),current.id);
+  if(manual){
+    const kind=select("kind",[["stack","Building stack (roof + intermediate floors)"],["roof","Roof only"],["floor","Upper floor only"]],"stack");
+    field(content,"Surface type",kind);
+  }
+  field(content,"Ground floor",base);
+  field(content,manual?"Roof level / upper-floor level":"Level to scan",target);
+  content.append(els("p",manual?"Building stack: choose the highest roof level. Every level between ground and roof is configured as an upper floor. Use Roof only or Upper floor only for a single surface.":"Choose the level whose image you want to scan."));
+  return D().wait({window:{title},content,rejectClose:false,buttons:[{action:"continue",label:"Continue",default:true,callback:(_event,button)=>{
+    const fields=button.form?.elements;
+    const b=fields?.namedItem("base")?.value,t=fields?.namedItem("target")?.value,k=manual?fields?.namedItem("kind")?.value:undefined;
+    if(!b||!t||(manual&&!["stack","roof","floor"].includes(k)))throw new Error("Could not read the selected levels from the dialog. Reopen the tool.");
+    return {base:b,target:t,kind:k};
+  }},{action:"cancel",label:"Cancel",callback:()=>null}]});
 }
 function makeBehavior(kind){return {name:kind==="roof"?"Roof surface":"Upper floor surface",type:"defineSurface",disabled:false,system:preset(kind)};}
 async function visibility(scene,chain){const target=chain[0];for(const l of chain.slice(1)){const old=Array.from(l.visibility.levels??[]);if(!old.includes(target.id))await l.update({"visibility.levels":[...old,target.id]});}}
@@ -75,7 +87,7 @@ async function scan(){deps();const scene=canvas.scene,c=await choose(scene,false
   const list=els("div");Object.assign(list.style,{maxHeight:"240px",overflowY:"auto"});content.append(list);const values=[];
   const draw=()=>{const p=preview.getContext("2d");p.clearRect(0,0,w,h);p.drawImage(src,0,0);p.lineWidth=3;p.font="bold 18px sans-serif";candidates.forEach((r,i)=>{p.strokeStyle=values[i]?.value==="roof"?"#5cda8e":values[i]?.value==="floor"?"#65b7ff":"#efc75e";p.strokeRect(r.x,r.y,r.width,r.height);p.fillStyle="#111";p.fillRect(r.x,r.y,30,22);p.fillStyle="#fff";p.fillText(String(i+1),r.x+3,r.y+17);});};
   candidates.forEach((r,i)=>{const s=select("part"+i,[["skip","Skip"],["roof","Roof"],["floor","Upper floor"]],"skip");values.push(s);s.addEventListener("change",draw);field(list,"#"+(i+1)+" · "+r.width+" × "+r.height,s);});draw();
-  const accepted=await D().wait({window:{title:title+" — "+target.name},position:{width:750},content,rejectClose:false,buttons:[{action:"apply",label:"Create selected surfaces",default:true,callback:()=>values.map(v=>v.value)},{action:"cancel",label:"Cancel",callback:()=>null}]});if(!accepted)return;
+  const accepted=await D().wait({window:{title:title+" — "+target.name},position:{width:750},content,rejectClose:false,buttons:[{action:"apply",label:"Create selected surfaces",default:true,callback:(_event,button)=>candidates.map((_,i)=>button.form?.elements.namedItem("part"+i)?.value??"skip")},{action:"cancel",label:"Cancel",callback:()=>null}]});if(!accepted)return;
   const chosen=candidates.map((r,i)=>({...r,kind:accepted[i]})).filter(r=>r.kind!=="skip");if(!chosen.length)return;
   if(canvas.scene!==scene)throw new Error("Scene changed. Try again.");
   const dims=scene.dimensions??canvas.dimensions,sx=dims.sceneWidth/w,sy=dims.sceneHeight/h;
