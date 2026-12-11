@@ -18,3 +18,6 @@ The helper adds the artwork level to visibility of lower levels in the chosen ra
 
 ## Development
 Initial prototype. Planned improvements: mixed-elevation terrain, independent building-floor visibility, improved surface detection and classification, reversible configuration. The main branch is the development distribution; versions are bumped in module.json.
+
+## Experimental Interior Visibility (0.1.6)
+Draw a dedicated empty Region around the enclosed interior, select it, and use the Interior Visibility door icon in Region Controls. Select the actual floor level. Repeat on the same region to remove its interior flag. No roof, floor or stair document is edited. Each client suppresses Mini Region Tweaks' roof-reveal flag locally while all its viewing tokens are inside marked interiors on their viewed level, and restores it on exit. Ordinary vision and explored fog remain intact. This is experimental: Mini Region Tweaks does not expose a documented per-client switch, so its render-cache behavior needs live verification. If the local override is unsupported, the module reports a warning rather than changing shared documents. Disable the module or remove the interior flag to stop this behavior.
