@@ -32,13 +32,13 @@ async function visibility(scene,chain){const target=chain[0];for(const l of chai
 function deps(){if(!game.modules.get("mini-region-tweaks")?.active)throw new Error("Enable Mini Region Tweaks 0.4.1 or newer in this world first.");if(!game.user.isGM||!canvas.ready)throw new Error("Open a scene as GM first.");}
 async function manual(){
   deps();const scene=canvas.scene,regions=Array.from(canvas.regions.controlled??[]).map(r=>r.document);
-  if(!regions.length)throw new Error("Draw or select one or more regions in Region Controls, then click this tool.");
+  if(regions.length!==1)throw new Error("Select exactly one building or wall region. "+regions.length+" regions are currently selected. Deselect the others before configuring a surface.");
   const behaviors=r=>Array.from(r.behaviors.values());
   const surfaceOnly=r=>behaviors(r).every(b=>b.type==="defineSurface");
   if(regions.some(r=>!surfaceOnly(r)))throw new Error("Selected region contains other behaviors. Select a dedicated surface region instead.");
   const c=await choose(scene,true);if(!c)return;
   const ls=levels(scene),chain=span(ls,c.base,c.target);
-  if(c.kind==="stack"&&regions.length!==1)throw new Error("Select exactly one building footprint for Building stack.");
+  
   const targets=c.kind==="stack"?chain.slice(0,-1).map((l,i)=>({id:l.id,kind:i===0?"roof":"floor"})):[{id:c.target,kind:c.kind}];
   const shapeKey=r=>JSON.stringify(r.toObject().shapes);
   const plan=[],claimed=new Set();
@@ -58,7 +58,11 @@ async function manual(){
     }
   }
   const creates=plan.filter(p=>!p.dest).length;
-  const ok=await D().confirm({window:{title},content:"<p>Configure "+plan.length+" surface(s): "+creates+" new, "+(plan.length-creates)+" updated. Existing surfaces at other elevations will be preserved. Lower-level visibility will be expanded.</p>",rejectClose:false});
+  const summary=els("div");
+  summary.append(els("p","Selected footprint: "+regions[0].name+" ("+regions[0].id+")"));
+  const details=els("ul");for(const p of plan)details.append(els("li",scene.levels.get(p.target.id).name+" — "+(p.target.kind==="roof"?"Roof":"Upper floor")+" — "+(p.dest?"Update "+p.dest.name:"Create new region")));
+  summary.append(details,els("p",creates+" new, "+(plan.length-creates)+" updated. Only this footprint is configured. Level visibility is shared across the scene."));
+  const ok=await D().confirm({window:{title},content:summary,rejectClose:false});
   if(!ok)return;if(canvas.scene!==scene)throw new Error("Scene changed. Try again.");
   for(const p of plan){
     const kind=p.target.kind,behavior=makeBehavior(kind);
